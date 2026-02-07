@@ -29,92 +29,59 @@ class WallFix(BaseFix):
         increase_cm = increase_mm / 10.0
         target_cm = target_thickness_mm / 10.0
 
+        # KEY INSIGHT: .expression = 'X mm' triggers geometry recompute,
+        # while .value = X does NOT. This was confirmed by manual testing.
         script = textwrap.dedent(f"""\
-            import adsk.core
-            import adsk.fusion
-
-            increase = {increase_cm}
-            target_cm = {target_cm}
             fixed = False
-            tried = []
+            debug = []
+            shells = rootComp.features.shellFeatures
+            debug.append({{'shell_count': shells.count}})
 
-            # Strategy 1: Adjust cut-extrude depth
-            extrudes = rootComp.features.extrudeFeatures
-            for ei in range(extrudes.count):
-                ext = extrudes.item(ei)
-                if ext.operation != 1:
-                    continue
-                extent = ext.extentOne
-                if not hasattr(extent, 'distance'):
-                    continue
-                param = extent.distance
-                old_val = param.value
-                param_name = param.name if hasattr(param, 'name') else 'unknown'
-
-                if old_val < 0:
-                    new_val = old_val + increase
-                else:
-                    new_val = old_val - increase
-
-                tried.append({{'name': param_name, 'old_cm': round(old_val, 4), 'new_cm': round(new_val, 4)}})
-                param.value = new_val
-
-                if abs(param.value - new_val) > 0.001:
-                    param.value = old_val
-                    continue
-
-                fixed = True
-                result['param_name'] = param_name
-                result['old_depth_cm'] = round(old_val, 4)
-                result['new_depth_cm'] = round(new_val, 4)
-                break
-
-            # Strategy 2: Adjust shell thickness (for shelled parts)
-            if not fixed:
-                shells = rootComp.features.shellFeatures
-                for si in range(shells.count):
-                    shell = shells.item(si)
-                    try:
-                        old_val = shell.insideThickness.value
-                        shell.insideThickness.value = target_cm
-                        if abs(shell.insideThickness.value - target_cm) < 0.001:
-                            fixed = True
-                            result['param_name'] = 'shellThickness'
-                            result['old_depth_cm'] = round(old_val, 4)
-                            result['new_depth_cm'] = round(target_cm, 4)
-                            break
-                        else:
-                            shell.insideThickness.value = old_val
-                    except:
-                        pass
+            for si in range(shells.count - 1, -1, -1):
+                shell = shells.item(si)
+                old_val = shell.insideThickness.value
+                old_mm = round(old_val * 10, 2)
+                debug.append({{'shell_index': si, 'old_mm': old_mm}})
+                if old_mm < {target_thickness_mm}:
+                    shell.insideThickness.expression = '{target_thickness_mm} mm'
+                    new_val = shell.insideThickness.value
+                    debug.append({{'new_mm': round(new_val * 10, 2)}})
+                    fixed = True
+                    result['param_name'] = shell.name
+                    break
 
             result['fixed'] = fixed
-            result['tried'] = tried
+            result['debug'] = debug
         """)
 
         try:
             resp = await self.client.execute_script(script)
+            logger.info(f"Wall fix script result: {resp}")
         except Exception as e:
+            logger.error(f"Wall fix script execution failed: {e}")
             return FixResult(False, rule_id, feature_id,
                              f"Script execution failed: {e}",
                              current_thickness_mm, target_thickness_mm)
 
         if not resp.get("fixed", False):
+            tried = resp.get("tried", [])
+            logger.warning(f"Wall fix failed. Tried: {tried}")
             return FixResult(False, rule_id, feature_id,
                              f"Cannot auto-fix wall ({current_thickness_mm:.1f}mm -> {target_thickness_mm:.1f}mm). "
-                             f"No adjustable cut-extrude or shell feature found.",
+                             f"Tried {len(tried)} features, none adjustable.",
                              current_thickness_mm, target_thickness_mm)
 
-        # Validate with retry
-        face_parts = feature_id.replace("wall_", "").split("_")
+        # Validate: check that the THINNEST wall is now >= target
         target = target_thickness_mm
 
         async def check():
             walls = await self.client.get("analyze_walls")
-            for w in walls.get("walls", []):
-                if w["thickness_mm"] >= target - 0.2:
-                    return True
-            return False
+            wall_list = walls.get("walls", [])
+            if not wall_list:
+                return False
+            min_wall = min(w["thickness_mm"] for w in wall_list)
+            logger.info(f"Wall validation: min={min_wall:.2f}mm, target={target:.2f}mm")
+            return min_wall >= target - 0.5
 
         if await self.validate_with_retry(check):
             param_name = resp.get("param_name", "?")

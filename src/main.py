@@ -1,13 +1,10 @@
 """Cadly v2 — FastAPI application entry point."""
 
 import logging
-from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
 
-from src.config import APP_HOST, APP_PORT, LOG_LEVEL, UI_DIR
+from src.config import APP_HOST, APP_PORT, LOG_LEVEL
 from src.api.routes import router
 from src.api.middleware import setup_middleware
 from src.api.websocket import manager
@@ -21,7 +18,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # App
-app = FastAPI(title="Cadly v2", version="2.0.0", description="AI-Powered DFM Analysis for Fusion 360")
+app = FastAPI(
+    title="Cadly v2",
+    version="2.0.0",
+    description="AI-Powered DFM Analysis for Fusion 360",
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
 
 # Middleware
 setup_middleware(app)
@@ -29,15 +32,18 @@ setup_middleware(app)
 # API routes
 app.include_router(router)
 
-# Static files (CSS, JS, components)
-app.mount("/static", StaticFiles(directory=str(UI_DIR)), name="static")
 
-
-# Root — serve UI
+# Root endpoint
 @app.get("/")
 async def root():
-    """Serve the main UI page."""
-    return FileResponse(str(UI_DIR / "index.html"))
+    """API root endpoint."""
+    return {
+        "name": "Cadly v2 API",
+        "version": "2.0.0",
+        "description": "AI-Powered DFM Analysis for Fusion 360",
+        "docs": "/docs",
+        "frontend": "http://localhost:8080 (Next.js app in /frontend)",
+    }
 
 
 # WebSocket endpoint

@@ -5,6 +5,7 @@ __pycache__/
 .venv/
 venv/
 node_modules/
+.next/
 .DS_Store
 *.pdf
 *.egg-info/
@@ -15,3 +16,5 @@ build/
 htmlcov/
 .coverage
 *.log
+Screenshot*.png
+*.bat

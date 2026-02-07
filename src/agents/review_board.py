@@ -1,4 +1,10 @@
-"""AI Design Review Board — orchestrates 4 specialist agents via Dedalus."""
+"""AI Design Review Board — orchestrates 4 specialist agents via Dedalus Labs.
+
+Uses Dedalus Labs SDK for multi-agent orchestration with model handoffs:
+- Specialist agents run in parallel on a fast model (Claude Haiku) for speed
+- Synthesis agent runs on a powerful model (Claude Sonnet) for reasoning quality
+- This demonstrates Dedalus model handoff: fast extraction → deep reasoning
+"""
 
 import asyncio
 import json
@@ -10,7 +16,11 @@ from src.agents.specialists import cnc_expert, fdm_expert, materials_eng, cost_o
 
 logger = logging.getLogger(__name__)
 
-# Lazy import
+# Model configuration for Dedalus handoff
+SPECIALIST_MODEL = "anthropic/claude-haiku-3-5"  # Fast model for parallel extraction
+SYNTHESIS_MODEL = DEDALUS_MODEL  # Powerful model for reasoning/synthesis
+
+# Lazy import — dedalus_labs may not be installed
 _dedalus_available = True
 try:
     from dedalus_labs import AsyncDedalus, DedalusRunner
@@ -21,7 +31,16 @@ except ImportError:
 
 
 class ReviewBoard:
-    """Orchestrates a 4-agent design review via Dedalus Labs."""
+    """Orchestrates a multi-agent design review via Dedalus Labs.
+
+    Architecture:
+        1. 4 specialist agents run IN PARALLEL on fast model (Haiku)
+        2. Model handoff to powerful model (Sonnet) for synthesis
+        3. Synthesis agent combines all specialist opinions
+
+    This demonstrates Dedalus's key feature: non-linear agent orchestration
+    with intelligent model routing.
+    """
 
     def __init__(self):
         self._client = None
@@ -39,10 +58,18 @@ class ReviewBoard:
         self._runner = DedalusRunner(self._client)
 
     async def run_review(self, part_data: dict) -> dict:
-        """Run the full 4-agent review. Returns structured report dict."""
-        self._ensure_client()
+        """Run the full multi-agent review with model handoff.
 
-        # Run all 4 specialists in parallel
+        Phase 1: 4 specialist agents analyze in parallel (fast model)
+        Phase 2: Model handoff to powerful model
+        Phase 3: Synthesis agent combines all opinions (powerful model)
+
+        Returns structured report dict with agents and synthesis.
+        """
+        self._ensure_client()
+        logger.info("Starting AI Design Review Board via Dedalus Labs")
+
+        # Phase 1: Run all 4 specialists in parallel on fast model
         prompts = {
             "CNC Expert": cnc_expert.build_prompt(part_data),
             "FDM Expert": fdm_expert.build_prompt(part_data),
@@ -50,8 +77,10 @@ class ReviewBoard:
             "Cost Optimizer": cost_optimizer.build_prompt(part_data),
         }
 
+        logger.info(f"Running 4 specialist agents in parallel on {SPECIALIST_MODEL}")
         results = await asyncio.gather(
-            *[self._run_agent(name, prompt) for name, prompt in prompts.items()],
+            *[self._run_agent(name, prompt, SPECIALIST_MODEL)
+              for name, prompt in prompts.items()],
             return_exceptions=True,
         )
 
@@ -60,21 +89,38 @@ class ReviewBoard:
         for (name, _), result in zip(prompts.items(), results):
             if isinstance(result, Exception):
                 logger.error(f"Agent {name} failed: {result}")
-                agent_outputs[name] = {"agent": name, "assessment": f"Agent failed: {result}", "error": True}
+                agent_outputs[name] = {
+                    "agent": name,
+                    "assessment": f"Agent failed: {result}",
+                    "error": True,
+                }
             else:
                 agent_outputs[name] = result
 
-        # Run synthesizer
+        # Phase 2: Model handoff — switch to powerful model for synthesis
+        logger.info(f"Model handoff: {SPECIALIST_MODEL} → {SYNTHESIS_MODEL}")
+
+        # Phase 3: Run synthesizer on powerful model
         synthesis = await self._synthesize(agent_outputs, part_data)
 
         return {
             "agents": agent_outputs,
             "synthesis": synthesis,
+            "metadata": {
+                "specialist_model": SPECIALIST_MODEL,
+                "synthesis_model": SYNTHESIS_MODEL,
+                "agent_count": len(prompts),
+                "successful_agents": sum(
+                    1 for v in agent_outputs.values()
+                    if not v.get("error")
+                ),
+            },
         }
 
-    async def _run_agent(self, name: str, prompt: str) -> dict:
+    async def _run_agent(self, name: str, prompt: str, model: str) -> dict:
         """Run a single specialist agent and parse its JSON response."""
-        response = await self._runner.run(input=prompt, model=DEDALUS_MODEL)
+        logger.info(f"Running agent: {name} on {model}")
+        response = await self._runner.run(input=prompt, model=model)
         raw = response.final_output
         cleaned = _strip_json_fences(raw)
         try:
@@ -83,7 +129,11 @@ class ReviewBoard:
             return {"agent": name, "assessment": raw, "parse_error": True}
 
     async def _synthesize(self, agent_outputs: dict, part_data: dict) -> dict:
-        """Run the synthesis agent to combine all specialist opinions."""
+        """Run the synthesis agent on the powerful model to combine all opinions.
+
+        This is the model handoff step — switching from fast extraction agents
+        to a powerful reasoning model for final synthesis.
+        """
         prompt = f"""You are the Design Review Board Chair. Synthesize these 4 specialist assessments into a final recommendation.
 
 SPECIALIST ASSESSMENTS:
@@ -128,7 +178,8 @@ RESPOND with ONLY valid JSON:
 }}"""
 
         try:
-            response = await self._runner.run(input=prompt, model=DEDALUS_MODEL)
+            logger.info(f"Running synthesis agent on {SYNTHESIS_MODEL}")
+            response = await self._runner.run(input=prompt, model=SYNTHESIS_MODEL)
             cleaned = _strip_json_fences(response.final_output)
             return json.loads(cleaned)
         except Exception as e:

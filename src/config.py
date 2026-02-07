@@ -9,7 +9,6 @@ load_dotenv()
 # Paths
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
-UI_DIR = Path(__file__).resolve().parent / "ui"
 
 # Fusion 360 Add-in HTTP Server
 FUSION_HOST = os.getenv("FUSION_HOST", "localhost")
