@@ -219,6 +219,6 @@ cadly-v2/
 
 ## Built By
 
-**Nayansh Patni** — Carnegie Mellon University
+**Nayansh Patni** — Columbia University
 
 Built for TartanHacks 2026.
